@@ -27,9 +27,11 @@ In Docker, compose runs the app with `init: true` and a stop_grace_period longer
 
 A deploy can also wait for a running job from outside the app process (appcore/docker/deploy.sh):
 
-  python -m appcore.jobs status <jobs_dir>              what is running and queued
-  python -m appcore.jobs drain  <jobs_dir> [--timeout S] no new jobs start (a DRAINING file), wait for the running one
-  python -m appcore.jobs resume <jobs_dir>              take jobs again (also happens when the app restarts)
+  python -m appcore.jobs status [jobs_dir]              what is running and queued
+  python -m appcore.jobs drain  [jobs_dir] [--timeout S] no new jobs start (a DRAINING file), wait for the running one
+  python -m appcore.jobs resume [jobs_dir]              take jobs again (also happens when the app restarts)
+
+jobs_dir defaults to $APPCORE_JOBS_DIR (set it in the app's image), else /state/jobs.
 """
 from __future__ import annotations
 
@@ -379,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ap = argparse.ArgumentParser(prog="python -m appcore.jobs")
     ap.add_argument("cmd", choices=("status", "drain", "resume"))
-    ap.add_argument("jobs_dir")
+    ap.add_argument("jobs_dir", nargs="?", default=os.environ.get("APPCORE_JOBS_DIR") or "/state/jobs")
     ap.add_argument("--timeout", type=float, default=6 * 3600, help="drain: give up after this many seconds")
     a = ap.parse_args(argv)
     d = Path(a.jobs_dir)

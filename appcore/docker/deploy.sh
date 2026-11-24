@@ -8,8 +8,8 @@
 #    up to --wait seconds (default 6 hours); --now skips the wait (the job is asked to save and stop);
 # 3. recreates the container (the new one takes jobs again) and waits for it to be healthy.
 #
-# Run it from the app's folder (next to docker-compose.yml). JOBS_DIR is the jobs folder inside the
-# container (default /state/jobs).
+# Run it from the app's folder (next to docker-compose.yml). The jobs folder inside the container is
+# the image's $APPCORE_JOBS_DIR (default /state/jobs); JOBS_DIR=... here overrides it.
 set -eu
 SERVICE=${1:?usage: deploy.sh SERVICE [--now] [--wait SECONDS]}
 shift
@@ -23,22 +23,31 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-JOBS_DIR=${JOBS_DIR:-/state/jobs}
+JOBS_DIR=${JOBS_DIR:-}
 
 echo "== building $SERVICE"
 docker compose build "$SERVICE"
 
 if [ "$NOW" = 0 ] && [ -n "$(docker compose ps -q "$SERVICE" 2>/dev/null)" ]; then
   echo "== waiting for running jobs (up to $WAIT s; Ctrl-C and run with --now to skip)"
-  if ! docker compose exec -T "$SERVICE" python -m appcore.jobs drain "$JOBS_DIR" --timeout "$WAIT"; then
-    docker compose exec -T "$SERVICE" python -m appcore.jobs resume "$JOBS_DIR" || true
-    echo "a job is still running; nothing was restarted" >&2
+  # shellcheck disable=SC2086  # JOBS_DIR is empty or one path
+  if docker compose exec -T "$SERVICE" python -m appcore.jobs drain $JOBS_DIR --timeout "$WAIT"; then
+    :
+  else
+    code=$?
+    docker compose exec -T "$SERVICE" python -m appcore.jobs resume $JOBS_DIR || true
+    if [ "$code" = 3 ]; then
+      echo "a job is still running after $WAIT s; nothing was restarted (run with --now to restart anyway)" >&2
+    else
+      echo "couldn't check the app's jobs (exit $code); nothing was restarted (run with --now to restart anyway)" >&2
+    fi
     exit 3
   fi
 fi
 
 echo "== restarting $SERVICE"
-docker compose up -d --no-deps "$SERVICE"
+# --force-recreate: a new container even when the image didn't change (it also clears the drain)
+docker compose up -d --no-deps --force-recreate "$SERVICE"
 
 echo "== waiting for it to be healthy"
 i=0
@@ -46,7 +55,10 @@ while [ $i -lt 60 ]; do
   state=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' \
           "$(docker compose ps -q "$SERVICE")" 2>/dev/null || echo unknown)
   case "$state" in
-    healthy|running) echo "$SERVICE is $state"; exit 0 ;;
+    healthy|running)
+      # shellcheck disable=SC2086
+      docker compose exec -T "$SERVICE" python -m appcore.jobs resume $JOBS_DIR >/dev/null 2>&1 || true
+      echo "$SERVICE is $state"; exit 0 ;;
     unhealthy|exited|dead) echo "$SERVICE is $state:" >&2; docker compose logs --tail 40 "$SERVICE" >&2; exit 1 ;;
   esac
   i=$((i + 1))

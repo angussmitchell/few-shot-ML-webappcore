@@ -77,7 +77,7 @@ ok "docker stop took $((t1 - t0)) s; the job saved its checkpoint ($ck) and says
 # drain from outside waits for a short job, and blocks new ones meanwhile
 http POST $URL/api/jobs '{"seconds": 6}' >/dev/null
 sleep 2
-$C exec -T demo python -m appcore.jobs drain /state/jobs --timeout 30 >/dev/null & dp=$!
+$C exec -T demo python -m appcore.jobs drain --timeout 30 >/dev/null & dp=$!
 sleep 1
 r=$(http POST $URL/api/jobs '{"seconds": 1}')
 echo "$r" | grep -q '^503' || fail "submit while draining: $r"

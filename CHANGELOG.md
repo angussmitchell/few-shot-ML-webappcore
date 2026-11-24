@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 (2026-11-24)
+
+- `python -m appcore.jobs` takes the jobs folder from `$APPCORE_JOBS_DIR` when none is given, so
+  `deploy.sh` works for apps whose jobs aren't in /state/jobs (the sporophyte counter's are in /data/jobs).
+- `deploy.sh` says whether a job is still running or the check itself failed.
+
 ## 0.1.1 (2026-11-24)
 
 - `storage.file_lock` can be nested in one thread (it used to wait for itself), so an app can hold

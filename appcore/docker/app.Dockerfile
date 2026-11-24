@@ -38,8 +38,9 @@ COPY demo /app/demo
 RUN python -m compileall -q /app
 
 USER app
-# APP: the port the app listens on inside the container (compose publishes it on 127.0.0.1 only)
-ENV PORT=8000
+# APP: the port the app listens on inside the container (compose publishes it on 127.0.0.1 only),
+# and its jobs folder (for `python -m appcore.jobs drain` in deploy.sh)
+ENV PORT=8000 APPCORE_JOBS_DIR=/state/jobs
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD ["python", "-m", "appcore.health"]
 # APP: the app's module
