@@ -1,0 +1,38 @@
+# appcore's hardened service settings. An app's docker-compose.yml extends them, e.g.
+#
+#   services:
+#     sporo:
+#       extends: { file: appcore/docker/compose.base.yml, service: app }
+#       build: .
+#       image: sporophyte-counter
+#       ports: ["127.0.0.1:8780:8000"]
+#       volumes:
+#         - sporo-state:/state
+#         - sporo-data:/data
+#         - sporo-cache:/cache
+#         - ${SPORO_IMAGES:-./images}:/images:ro
+#       secrets: [session_secret]
+#
+# Data goes on named volumes (ext4 inside Docker), not on a folder shared from Windows; back them
+# up with `python -m appcore.backup` (see appcore/docker/README.md).
+services:
+  app:
+    init: true                        # Docker's tini as PID 1: signals reach the app, stray child processes are reaped
+    user: "1000:1000"                 # the image's `app` user, also for `docker compose exec`
+    restart: unless-stopped
+    read_only: true                   # only the volumes and /tmp can be written
+    tmpfs:
+      - /tmp:size=1g,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 2m             # longer than APPCORE_STOP_GRACE: jobs get time to save and stop
+    environment:
+      APPCORE_STOP_GRACE: "90"
+    mem_limit: ${APPCORE_MEM_LIMIT:-16g}
+    pids_limit: 1024
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"

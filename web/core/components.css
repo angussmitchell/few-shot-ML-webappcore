@@ -1,0 +1,65 @@
+/* Shared components: cards, key/value lists, tables, pills, metric tiles, charts, progress bars, job logs,
+   method cards. Imported by web/ml/css/ml.css (ML workbench) and the sporophyte site. */
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: #fff; }
+.card.soft { background: #f7f8f2; }
+.card.warn { background: #fff4e5; border-color: #f0c27a; color: #7a4b00; }
+.card.err { background: #fdecea; border-color: #f5b5ae; color: var(--danger); }
+.card h4 { margin-top: 2px; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; }
+.kv > :nth-child(odd) { color: var(--muted); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 10px; }
+.checks { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 4px 0; }
+.checks label { color: var(--ink); margin: 2px 0; font-size: 13px; }
+.help { font-size: 11.5px; color: var(--muted); margin: -2px 0 4px; }
+
+table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+table.tbl th, table.tbl td { padding: 4px 5px; border-bottom: 1px solid #eee; text-align: left; vertical-align: top; }
+table.tbl th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+table.tbl td.num, table.tbl th.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.tbl tr.click { cursor: pointer; }
+table.tbl tr.click:hover { background: #f4f6ef; }
+table.tbl tr.sel { background: #e6eed8; }
+.tbl-wrap { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+
+.split-dot, .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 4px; border: 1px solid rgba(0,0,0,.25); }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11.5px; background: #eef2e6; color: var(--ink); white-space: nowrap; }
+.pill.train { background: #d6e6f5; } .pill.val { background: #fde3c4; } .pill.test { background: #f6d0d4; }
+.pill.done { background: #d9eed9; color: var(--ok); } .pill.failed { background: #fdecea; color: var(--danger); }
+.pill.running, .pill.queued { background: #fff4d6; color: var(--warn); } .pill.cancelled { background: #eee; color: var(--muted); }
+.ok-mark { color: var(--ok); font-weight: 700; } .bad-mark { color: var(--danger); font-weight: 700; }
+
+.approach-cards { display: grid; gap: 8px; }
+.approach-card { border: 2px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: pointer; background: #fff; }
+.approach-card:hover { border-color: #b8c79a; }
+.approach-card.on { border-color: var(--accent); background: #f4f8ec; }
+.approach-card .t { font-weight: 700; }
+.approach-card .sub { font-size: 12px; color: var(--muted); }
+ul.arch { padding-left: 18px; margin: 4px 0; font-size: 12.5px; }
+ul.arch li { margin: 3px 0; }
+
+.metric-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 6px 0; }
+.metric-tiles .tile { padding: 6px 8px; }
+.metric-tiles .big { font-size: 20px; }
+.chart { display: block; margin: 4px 0 8px; }
+.chart .grid { stroke: #eee; } .chart .axis { stroke: #bbb; }
+.chart .tick { font-size: 9.5px; fill: #777; } .chart .legend { font-size: 10.5px; fill: #444; } .chart .label { font-size: 10px; fill: #666; }
+
+table.cm { border-collapse: collapse; font-size: 12px; }
+table.cm th, table.cm td { border: 1px solid #e3e3da; padding: 4px 6px; text-align: center; min-width: 34px; }
+table.cm th { font-weight: 600; color: var(--muted); max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.cm th.corner { font-weight: normal; font-size: 10.5px; }
+
+.progress { height: 6px; background: #eee; border-radius: 3px; overflow: hidden; margin: 4px 0; }
+.progress > div { height: 100%; background: var(--accent); transition: width .4s; }
+.job { border-bottom: 1px solid #eee; padding: 8px 2px; }
+.job pre, pre.log { background: #1f241c; color: #dfe6d4; font-size: 11px; padding: 8px; border-radius: 6px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.back { margin-bottom: 6px; }
+.section-title { display: flex; justify-content: space-between; align-items: baseline; }
+.map-legend { position: absolute; z-index: 1000; left: 12px; bottom: 26px; background: rgba(255,255,255,.95); border-radius: 8px; box-shadow: 0 1px 5px rgba(0,0,0,.3); padding: 6px 10px; font-size: 12px; max-width: 300px; }
+.map-legend .row { gap: 6px; align-items: center; margin: 2px 0; }
+.map-legend .row > * { flex: 0 0 auto; }
+.seg.small button { padding: 4px 9px; min-height: 30px; font-size: 12px; }
+details.more > summary { margin: 6px 0; }
+.nowrap { white-space: nowrap; }
+.flex { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
