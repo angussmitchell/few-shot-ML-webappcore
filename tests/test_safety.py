@@ -121,6 +121,21 @@ class StorageTests(unittest.TestCase):
                 pr.join(60)
             self.assertEqual(jsonio.read_json(p)["n"], 8 * 40)
 
+    def test_file_lock_can_be_nested(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.json"
+            done = []
+
+            def nested():
+                with storage.file_lock(p):
+                    jsonio.update_json(p, lambda v: {"n": 1}, default={})  # takes the same lock again
+                    done.append(1)
+
+            t = threading.Thread(target=nested)
+            t.start()
+            t.join(5)
+            self.assertEqual(done, [1])
+
     def test_damaged_file_is_kept_and_backup_used(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "s.json"

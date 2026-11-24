@@ -34,6 +34,7 @@ except ImportError:  # pragma: no cover - not Linux
 
 _thread_locks: dict[str, threading.RLock] = {}
 _thread_locks_guard = threading.Lock()
+_held = threading.local()  # lock files this thread holds already (so file_lock can be nested)
 
 
 # ---------------------------------------------------------------------------- names from outside
@@ -69,22 +70,28 @@ def safe_join(root: Path, rel: str, max_parts: int = 8) -> Path:
 # ---------------------------------------------------------------------------- locks
 @contextlib.contextmanager
 def file_lock(path: Path) -> Iterator[None]:
-    """Hold an exclusive lock named after `path` (a `<path>.lock` file next to it), across threads and processes."""
+    """Hold an exclusive lock named after `path` (a `<path>.lock` file next to it), across threads and processes.
+    A thread may nest it (e.g. update_json inside a bigger change to the same file)."""
     path = Path(path)
     lock_path = path.with_name(path.name + ".lock")
     key = str(lock_path.resolve()) if lock_path.parent.exists() else str(lock_path)
     with _thread_locks_guard:
         tl = _thread_locks.setdefault(key, threading.RLock())
     with tl:
-        if fcntl is None:
+        held = getattr(_held, "keys", None)
+        if held is None:
+            held = _held.keys = set()
+        if fcntl is None or key in held:  # nested in this thread: the outer call holds the file lock
             yield
             return
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
+            held.add(key)
             yield
         finally:
+            held.discard(key)
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)
             finally:

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 (2026-11-24)
+
+- `storage.file_lock` can be nested in one thread (it used to wait for itself), so an app can hold
+  the lock around a bigger change that also calls `update_json` on the same file.
+
 ## 0.1.0 (2026-11-24)
 
 First release as its own repository, from the copies in the sporophyte counter and the native grass
