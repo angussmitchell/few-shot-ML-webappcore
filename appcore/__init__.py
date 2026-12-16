@@ -37,4 +37,4 @@ Each app serves them at /core/.
 Keep this package free of anything app-specific.
 """
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"

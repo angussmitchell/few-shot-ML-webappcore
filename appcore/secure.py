@@ -25,6 +25,11 @@ The settings come from an appcore.envfile.Settings with keys named <PREFIX>_<NAM
 Responses carry no-store / private caching (Cloudflare must never keep a page meant for a
 logged-in browser), a Content-Security-Policy, nosniff, frame denial and HSTS over HTTPS.
 
+Password and token checks: an address gets one at a time, and a check holds one of its remaining tries
+while it runs, so logins sent all at once can't try more than MAX_FAILS passwords. At most
+PASSWORD_CHECKS scrypt checks run at once (each needs 16 MB); a login that can't start one within a few
+seconds is answered 429 without counting as a failure.
+
 Requests that change something (POST, PUT, DELETE) from a browser must come from the site's own
 pages: an Origin header naming another site is refused (403), as backup for the SameSite cookie.
 Bodies are read through bodies.py (bounded, also when gzipped); /login takes at most 64 KB and no
@@ -53,6 +58,9 @@ from .envfile import Settings
 
 MAX_BODY = 60 * 1024 * 1024
 LOGIN_BODY = 64 * 1024
+PASSWORD_CHECKS = 4       # scrypt checks at once (16 MB of memory each)
+PASSWORD_CHECK_WAIT = 5   # seconds a login waits for one of them before it gets a "busy" answer
+RETRY_SECONDS = 5         # Retry-After on a "busy" answer
 HEALTH_PATH = "/healthz"
 FILE_CHUNK = 1 << 20
 _RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
@@ -99,6 +107,7 @@ class SecureSite:
         self.name = self.s.get(self.k("SITE_NAME")) or self.default_name
         self.cookie_secure = self.s.get(self.k("COOKIE_SECURE")).lower()
         self.allowed_origins = {o.strip().rstrip("/").lower() for o in self.s.list(self.k("ALLOWED_ORIGINS"))}
+        self.password_checks = threading.BoundedSemaphore(PASSWORD_CHECKS)
         self._load_secrets()
         self._last_check = 0.0
         self._env_mtime = self._mtime()
@@ -437,7 +446,8 @@ class SecureHandler(BaseHTTPRequestHandler):
 <meta name="robots" content="noindex, nofollow">{self.login_head}
 <title>{html.escape(title)}</title><link rel="stylesheet" href="/login.css">{icon}</head><body><main class="box">{body}{foot}</main></body></html>""".encode()
 
-    def _login_page(self, status: int = 200, msg: str = "", kind: str = "", show_form: bool = True):
+    def _login_page(self, status: int = 200, msg: str = "", kind: str = "", show_form: bool = True,
+                    extra: dict | None = None):
         name = html.escape(self.site.name)
         form = """<form method="post" action="/login" autocomplete="on">
   <label for="pw">Password</label>
@@ -449,7 +459,7 @@ class SecureHandler(BaseHTTPRequestHandler):
                 if self.login_icon else "")
         body = f"""{logo}
 <h1>{name}</h1><p class="muted">{self.login_blurb}</p>{note}{form}"""
-        return self._html(status, self.page(self.site.name, body))
+        return self._html(status, self.page(self.site.name, body), extra)
 
     def _banned_msg(self, b: dict) -> str:
         if b.get("until"):
@@ -459,6 +469,22 @@ class SecureHandler(BaseHTTPRequestHandler):
 
     def set_password_hint(self) -> str:
         return "On the server, run the app's <code>set-password</code> command."
+
+    def _login_busy(self, why: str):
+        self.log_event(f"LOGIN-BUSY {why}")
+        return self._login_page(429, "Another login is being checked. Wait a few seconds, then try again.", "err",
+                                extra={"Retry-After": str(RETRY_SECONDS)})
+
+    def _check_password(self, pw: str) -> bool | None:
+        """True or False; None when the server is already checking PASSWORD_CHECKS passwords (try again)."""
+        if not pw:
+            return False
+        if not self.site.password_checks.acquire(timeout=PASSWORD_CHECK_WAIT):
+            return None
+        try:
+            return auth.verify_password(pw, self.site.password_hash)
+        finally:
+            self.site.password_checks.release()
 
     def _login(self, method: str, url):
         if not self.site.password_hash:
@@ -483,11 +509,24 @@ class SecureHandler(BaseHTTPRequestHandler):
             status = getattr(e, "status", 400)
             return self._login_page(status, "That request is too large." if status == 413 else "Bad request.", "err")
         pw = (form.get("password") or [""])[0]
-        if pw and auth.verify_password(pw, self.site.password_hash):
-            self.site.guard.success(self.client_ip)
-            self.log_event("LOGIN-OK")
-            return self._redirect("/", {"Set-Cookie": self._cookie(self.site.sessions.issue(), self.site.sessions.ttl)})
-        r = self.site.guard.fail(self.client_ip, "login")
+        held = self.site.guard.reserve(self.client_ip)
+        if held == "banned":
+            b = self.site.guard.banned(self.client_ip) or {"until": None}
+            self.log_event("LOGIN-REFUSED banned")
+            return self._login_page(429, html.escape(self._banned_msg(b)), "err", show_form=False)
+        if held != "ok":
+            return self._login_busy("address")
+        try:
+            ok = self._check_password(pw)
+            if ok is None:
+                return self._login_busy("server")
+            if ok:
+                self.site.guard.success(self.client_ip)
+                self.log_event("LOGIN-OK")
+                return self._redirect("/", {"Set-Cookie": self._cookie(self.site.sessions.issue(), self.site.sessions.ttl)})
+            r = self.site.guard.fail(self.client_ip, "login")
+        finally:
+            self.site.guard.release(self.client_ip)
         time.sleep(1.0)  # slows guessing
         if r["banned"]:
             self.log_event(f"BAN fails={r['fails']}")
@@ -506,15 +545,24 @@ class SecureHandler(BaseHTTPRequestHandler):
         if b:
             self._json(429, {"error": self._banned_msg(b)})
             return False
-        given = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
-        if not token_hash or not auth.verify_token(given, token_hash):
-            r = self.site.guard.fail(self.client_ip, what)
-            time.sleep(1.0)
-            self.log_event(f"TOKEN-FAIL fails={r['fails']}" + (" BAN" if r["banned"] else ""))
-            self._json(401, {"error": missing_msg if not token_hash else wrong_msg})
+        held = self.site.guard.reserve(self.client_ip)
+        if held != "ok":
+            b = self.site.guard.banned(self.client_ip) if held == "banned" else None
+            msg = self._banned_msg(b) if b else "Another request from this address is being checked; try again."
+            self._json(429, {"error": msg}, {"Retry-After": str(RETRY_SECONDS)} if not b else None)
             return False
-        self.site.guard.success(self.client_ip)
-        return True
+        given = (self.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        try:
+            if token_hash and auth.verify_token(given, token_hash):
+                self.site.guard.success(self.client_ip)
+                return True
+            r = self.site.guard.fail(self.client_ip, what)
+        finally:
+            self.site.guard.release(self.client_ip)
+        time.sleep(1.0)
+        self.log_event(f"TOKEN-FAIL fails={r['fails']}" + (" BAN" if r["banned"] else ""))
+        self._json(401, {"error": missing_msg if not token_hash else wrong_msg})
+        return False
 
     # ----- static files
     def _resolve_static(self, path: str) -> Path | None:

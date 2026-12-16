@@ -87,6 +87,28 @@ sys.exit(run_job(sys.argv[1], {{"hello": hello}}))
             self.assertIn("running", seen)
 
 
+class GuardTests(unittest.TestCase):
+    def test_reserve_holds_a_try(self):
+        with tempfile.TemporaryDirectory() as d:
+            g = auth.Guard(Path(d) / "bans.json", max_fails=2)
+            ip = "203.0.113.20"
+            self.assertEqual(g.reserve(ip), "ok")
+            self.assertEqual(g.reserve(ip), "busy")             # one check at a time per address
+            self.assertEqual(g.reserve("203.0.113.21"), "ok")   # other addresses aren't held up
+            g.fail(ip)
+            g.release(ip)
+            self.assertEqual(g.reserve(ip), "ok")
+            g.fail(ip)
+            g.release(ip)
+            self.assertEqual(g.reserve(ip), "banned")
+            self.assertEqual(g.pending, {"203.0.113.21": 1})
+            g.release("203.0.113.21")
+            self.assertEqual(g.pending, {})
+            v6 = "2001:db8:1:2::5"
+            self.assertEqual(g.reserve(v6), "ok")
+            self.assertEqual(g.reserve("2001:db8:1:2::99"), "busy")  # same /64
+
+
 class MiniSite(secure.SecureSite):
     prefix = "TEST"
     cookie = "t_session"
@@ -173,6 +195,53 @@ class SecureSiteTests(unittest.TestCase):
         self.assertEqual(self.login("wrong", ip)[0].status, 401)
         self.assertEqual(self.login("wrong", ip)[0].status, 429)
         self.assertEqual(self.login("pass-word-1", ip)[0].status, 429)
+
+    def test_parallel_logins_cant_pass_the_limit(self):
+        # Logins sent all at once used to pass the ban check before any was counted: with a limit of 2,
+        # nearly all of them got their password checked.
+        checked, real = [], auth.verify_password
+
+        def slow(pw, stored):
+            checked.append(pw)
+            threading.Event().wait(0.2)
+            return real(pw, stored)
+
+        auth.verify_password = slow
+        statuses = []
+
+        def one(i):
+            try:
+                statuses.append(self.login(f"guess-{i}", "198.51.100.77")[0].status)
+            except OSError:
+                pass  # the listen queue is short; a refused connection checked nothing
+
+        try:
+            threads = [threading.Thread(target=one, args=(i,)) for i in range(12)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        finally:
+            auth.verify_password = real
+        self.assertLessEqual(len(checked), 2)
+        self.assertTrue(statuses and set(statuses) <= {401, 429})
+        self.assertEqual(self.login("pass-word-1", "198.51.100.78")[0].status, 303)
+
+    def test_busy_server_answers_429_without_counting_a_failure(self):
+        site = self.srv.RequestHandlerClass.site
+        sem, wait = site.password_checks, secure.PASSWORD_CHECK_WAIT
+        site.password_checks = threading.BoundedSemaphore(1)
+        site.password_checks.acquire()
+        secure.PASSWORD_CHECK_WAIT = 0.05
+        try:
+            r, data = self.login("pass-word-1", "198.51.100.79")
+            self.assertEqual(r.status, 429)
+            self.assertEqual(r.getheader("Retry-After"), str(secure.RETRY_SECONDS))
+            self.assertIn(b"Wait a few seconds", data)
+        finally:
+            site.password_checks, secure.PASSWORD_CHECK_WAIT = sem, wait
+        self.assertIsNone(site.guard.banned("198.51.100.79"))
+        self.assertEqual(self.login("pass-word-1", "198.51.100.79")[0].status, 303)
 
 
 class LocalHandlerTests(unittest.TestCase):

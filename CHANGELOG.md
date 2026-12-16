@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.3 (2026-12-16)
+
+Security
+- Logins sent all at once can no longer get round the failed-login limit. Every one of them used to pass
+  the ban check before any was counted (12 parallel guesses against a limit of 2 were all checked). Now
+  an address gets one password check at a time, and a check holds one of its remaining tries while it
+  runs (`Guard.reserve` / `Guard.release`); a login that arrives meanwhile gets 429 "wait a few
+  seconds", which doesn't count as a failure. Bearer tokens (`check_bearer`) work the same way.
+- At most `secure.PASSWORD_CHECKS` (4) scrypt checks run at once, so a flood of logins from many
+  addresses can't use up the server's memory (16 MB each); a login that can't start one within
+  5 seconds gets the same 429.
+
 ## 0.1.2 (2026-11-24)
 
 - `python -m appcore.jobs` takes the jobs folder from `$APPCORE_JOBS_DIR` when none is given, so
