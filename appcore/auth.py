@@ -7,6 +7,9 @@
   max_fails failures that address can't try again for ban_hours (0 = until it is
   unbanned). Bans survive restarts (bans.json). Browsers that are already logged in
   keep working, so someone guessing from the same network can't lock the owner out.
+- A check holds one of the address's remaining tries while it runs (Guard.reserve), and an
+  address gets one check at a time: many logins sent at once can't check more than
+  max_fails passwords between them.
 
 Used by the field site and the sporophyte site through secure.py.
 """
@@ -130,6 +133,7 @@ class Guard:
         self.window_s = max(0.1, float(window_hours)) * 3600
         self.lock = threading.Lock()
         self.data: dict[str, dict] = {}
+        self.pending: dict[str, int] = {}  # checks running now, per address (not saved)
         self._mtime = None
         self._load()
 
@@ -176,6 +180,46 @@ class Guard:
             if r and self._banned_rec(r, now):
                 return {"until": r.get("until"), "fails": r.get("fails", 0)}
             return None
+
+    def _fails_now(self, r: dict | None, now: float) -> int:
+        """The failures that still count against an address, as fail() would see them."""
+        if not r:
+            return 0
+        if r.get("banned"):
+            return self.max_fails if self._banned_rec(r, now) else 0
+        if now - r.get("last", 0) > self.window_s:
+            return 0
+        return int(r.get("fails", 0))
+
+    def reserve(self, ip: str) -> str:
+        """Before checking a password or token: hold one of this address's remaining tries.
+
+        Returns "ok" (call release() once the result is recorded with fail() or success()), "banned", or
+        "busy" when another check from this address is still running or its running checks would use up
+        its last tries. Without this, requests sent at the same moment all pass the ban check before any
+        of them is counted, and far more than max_fails passwords get tried."""
+        k = ban_key(ip)
+        now = time.time()
+        with self.lock:
+            self._sync()
+            r = self.data.get(k)
+            if r and self._banned_rec(r, now):
+                return "banned"
+            pending = self.pending.get(k, 0)
+            if pending >= 1 or self._fails_now(r, now) + pending >= self.max_fails:
+                return "busy"
+            self.pending[k] = pending + 1
+            return "ok"
+
+    def release(self, ip: str):
+        """The check that reserve() allowed is over."""
+        k = ban_key(ip)
+        with self.lock:
+            n = self.pending.get(k, 0) - 1
+            if n > 0:
+                self.pending[k] = n
+            else:
+                self.pending.pop(k, None)
 
     def fail(self, ip: str, what: str = "login") -> dict:
         """Count a failure; returns {fails, left, banned, until}."""
